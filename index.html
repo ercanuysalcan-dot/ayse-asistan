@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sesli Asistan</title>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f1020;--card:#1b1c33;--ink:#f3f1ff;--mut:#a9a6c9;--acc:#ff5fa2;--acc2:#7b6cff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #2a2b48}
+header h1{font-size:20px;margin:0;flex:1}
+button{font:inherit;border:0;border-radius:12px;cursor:pointer;min-height:44px;padding:0 14px;background:var(--card);color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#stage{display:flex;flex-direction:column;align-items:center;padding:18px 16px 8px;gap:8px}
+#orb{width:130px;height:130px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffd1e6,var(--acc) 45%,var(--acc2));box-shadow:0 0 40px #ff5fa255;transition:transform .2s}
+#orb.listen{animation:pulse 1s infinite}#orb.speak{animation:talk .35s infinite alternate}#orb.think{animation:spin 1.2s linear infinite;background:conic-gradient(var(--acc),var(--acc2),var(--acc))}
+@keyframes pulse{50%{transform:scale(1.1);box-shadow:0 0 70px #ff5fa2aa}}@keyframes talk{to{transform:scale(1.07)}}@keyframes spin{to{transform:rotate(1turn)}}
+#status{color:var(--mut);font-size:14px;min-height:21px}
+#chat{flex:1;overflow-y:auto;padding:8px 16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:85%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.u{align-self:flex-end;background:var(--acc2)}.a{align-self:flex-start;background:var(--card)}
+.a button{min-height:32px;padding:0 10px;font-size:13px;margin-top:6px;background:#2a2b48}
+footer{display:flex;gap:8px;padding:10px 16px 16px;align-items:center}
+#txt{flex:1;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:1px solid #33355a;background:var(--card);color:var(--ink);min-height:44px}
+#mic{width:56px;height:56px;border-radius:50%;background:var(--acc);font-size:24px;padding:0}
+#mic.on{background:#ff2e6e;box-shadow:0 0 0 6px #ff2e6e44}
+#set{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:16px}
+#set.open{display:flex}
+#set .box{background:var(--card);border-radius:18px;padding:18px;width:100%;max-width:440px;max-height:90dvh;overflow:auto;display:grid;gap:10px}
+#set label{font-size:14px;color:var(--mut);display:grid;gap:4px}
+#set input,#set select,#set textarea{font:inherit;font-size:16px;padding:10px;border-radius:10px;border:1px solid #33355a;background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.pri{background:var(--acc)}
+small{color:var(--mut)}a{color:#ff9cc6}.src{font-size:13px;color:var(--mut);margin-top:6px}
+#webb{min-height:36px;padding:0 10px;font-size:14px}#webb.on{background:#1f6f5c}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>Sesli Asistan</h1><button id="webb" aria-label="Web araması">🌐 Web</button><button id="clr" aria-label="Sohbeti temizle">Temizle</button><button id="gear" aria-label="Ayarlar">⚙ Ayarlar</button></header>
+<div id="stage"><div id="orb"></div><div id="status">Mikrofona dokun ve konuş</div></div>
+<div id="chat"></div>
+<footer>
+<input id="txt" placeholder="Yaz veya mikrofona bas…" enterkeyhint="send">
+<button id="mic" aria-label="Konuş">🎤</button>
+</footer>
+
+<div id="set"><div class="box">
+<h2 style="margin:0">Ayarlar</h2>
+<label>Gemini API anahtarı
+<input id="key" type="password" placeholder="AIza…" autocomplete="off"></label>
+<small>Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Anahtar sadece bu telefonda saklanır.</small>
+<label>Model
+<input id="model" value="gemini-2.5-flash"></label>
+<label>Ses (kadın sesleri üstte)
+<select id="voice"></select></label>
+<div class="row">
+<label style="flex:1">Hız <input id="rate" type="range" min="0.6" max="1.5" step="0.05" value="1"></label>
+<label style="flex:1">Ton <input id="pitch" type="range" min="0.6" max="1.6" step="0.05" value="1.1"></label>
+</div>
+<label>Asistanın kişiliği
+<textarea id="sys" rows="4"></textarea></label>
+<label style="display:flex;align-items:center;gap:8px;color:var(--ink)"><input id="fast" type="checkbox" checked style="width:22px;height:22px"> Hızlı mod (uzun düşünmeden cevap verir)</label>
+<label style="display:flex;align-items:center;gap:8px;color:var(--ink)"><input id="auto" type="checkbox" checked style="width:22px;height:22px"> Cevaptan sonra otomatik dinle (karşılıklı sohbet)</label>
+<div class="row"><button id="test">Sesi dene</button><button id="save" class="pri" style="flex:1">Kaydet</button></div>
+</div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const st=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
+const DEF_SYS="Senin adın Ayşe. Samimi, sıcak ve neşeli bir Türk kadın asistansın. Kısa ve doğal konuşma diliyle cevap ver; cevapların sesli okunacağı için madde işareti, emoji, yıldız veya tablo kullanma. Kullanıcıya 'dostum' diye hitap edebilirsin.";
+const cfg={key:st('ga_key')||'',model:st('ga_model')||'gemini-2.5-flash',voice:st('ga_voice')||'',rate:+(st('ga_rate')||1),pitch:+(st('ga_pitch')||1.1),sys:st('ga_sys')||DEF_SYS,auto:st('ga_auto')!=='0',fast:st('ga_fast')!=='0',web:st('ga_web')!=='0'};
+let hist=[];try{hist=JSON.parse(st('ga_hist')||'[]')}catch(e){hist=[]}
+const orb=$('orb'),status=$('status'),chat=$('chat');
+const setState=(s,t)=>{orb.className=s||'';status.textContent=t||''};
+
+/* ---- Sesler ---- */
+const FEM=/(yelda|filiz|seda|emel|zeynep|ay[sş]e|elif|female|kad[ıi]n|woman|google t[uü]rk|samantha|zira|hazel)/i;
+const MALE=/(tolga|ahmet|cem|male|erkek|man\b)/i;
+let voices=[];
+function loadVoices(){
+  const all=speechSynthesis.getVoices();if(!all.length)return;
+  const score=v=>(v.lang.toLowerCase().startsWith('tr')?10:0)+(FEM.test(v.name)?5:0)-(MALE.test(v.name)?8:0);
+  voices=all.slice().sort((a,b)=>score(b)-score(a));
+  $('voice').innerHTML=voices.map((v,i)=>`<option value="${i}">${v.name.replace(/[<>&]/g,'')} (${v.lang})${FEM.test(v.name)?' ♀':''}</option>`).join('');
+  const i=voices.findIndex(v=>v.name===cfg.voice);$('voice').value=i>=0?i:0;
+}
+if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
+const curVoice=()=>voices.find(v=>v.name===cfg.voice)||voices[0];
+
+function clean(t){return t.replace(/```[\s\S]*?```/g,' ').replace(/[*_#`>|~]/g,'').replace(/\[(.*?)\]\(.*?\)/g,'$1').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu,'')}
+/* Konuşma kuyruğu: cevap gelirken cümle cümle okur */
+const Q={items:[],busy:false,closed:true,done:null,gen:0};
+function qStart(done){speechSynthesis&&speechSynthesis.cancel();Q.items=[];Q.busy=false;Q.closed=false;Q.done=done;Q.gen++}
+function qPush(t){t=clean(t).trim();if(t&&/[\p{L}\p{N}]/u.test(t)){Q.items.push(t);qNext()}}
+function qClose(){Q.closed=true;qNext()}
+function qNext(){
+  if(Q.busy)return;
+  if(!Q.items.length){if(Q.closed){const d=Q.done;Q.done=null;if(orb.className==='speak')setState('','Mikrofona dokun ve konuş');d&&d()}return}
+  if(!('speechSynthesis' in window)){Q.items=[];return qNext()}
+  const g=Q.gen,u=new SpeechSynthesisUtterance(Q.items.shift());
+  const v=curVoice();if(v){u.voice=v;u.lang=v.lang}else u.lang='tr-TR';
+  u.rate=cfg.rate;u.pitch=cfg.pitch;
+  u.onend=u.onerror=()=>{if(g!==Q.gen)return;Q.busy=false;qNext()};
+  Q.busy=true;setState('speak','Konuşuyor… (durdurmak için küreye dokun)');
+  speechSynthesis.speak(u);
+}
+function qStop(){Q.gen++;Q.items=[];Q.busy=false;Q.closed=true;Q.done=null;speechSynthesis&&speechSynthesis.cancel()}
+function speak(text,done){qStart(done);(text.match(/[^.!?…\n]+[.!?…]*/g)||[text]).forEach(qPush);qClose()}
+orb.onclick=()=>{qStop();stopListen();setState('','Durduruldu')};
+
+/* ---- Sohbet ---- */
+function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(){
+  chat.innerHTML=hist.length?hist.map((m,i)=>m.role==='user'?`<div class="m u">${esc(m.text)}</div>`:`<div class="m a">${esc(m.text)}${(m.src||[]).length?'<div class="src">🔎 Kaynaklar: '+m.src.filter(s=>/^https?:/.test(s[0])).map(s=>`<a href="${esc(s[0])}" target="_blank" rel="noopener">${esc(s[1])}</a>`).join(' · ')+'</div>':''}<br><button data-i="${i}">🔊 Tekrar dinle</button></div>`).join(''):'<div class="m a">Merhaba dostum! Ben Ayşe. Ayarlardan Gemini anahtarını gir, sonra mikrofona basıp benimle konuş.</div>';
+  chat.scrollTop=chat.scrollHeight;
+}
+chat.onclick=e=>{const b=e.target.closest('button[data-i]');if(b)speak(hist[+b.dataset.i].text)};
+function saveHist(){st('ga_hist',JSON.stringify(hist.slice(-40)))}
+
+async function ask(text){
+  text=text.trim();if(!text)return;
+  if(!cfg.key){openSet();setState('','Önce API anahtarını gir');return}
+  hist.push({role:'user',text});render();saveHist();
+  setState('think',cfg.web?'Düşünüyor, gerekirse web\'de arıyor…':'Düşünüyor…');
+  const body={systemInstruction:{parts:[{text:cfg.sys+(cfg.web?" Güncel bilgi, haber, fiyat, hava durumu, skor gibi sorularda veya kullanıcı araştırma isterse Google araması yap ve bulduğunu kısaca özetle.":"")}]},
+    contents:hist.slice(-20).map(m=>({role:m.role,parts:[{text:m.text}]})),generationConfig:{}};
+  if(cfg.web)body.tools=[{google_search:{}}];
+  if(cfg.fast&&/flash/i.test(cfg.model)&&/2\.5/.test(cfg.model))body.generationConfig.thinkingConfig={thinkingBudget:0};
+  // geçici cevap balonu
+  const el=document.createElement('div');el.className='m a';el.textContent='…';chat.appendChild(el);chat.scrollTop=chat.scrollHeight;
+  let full='',buf='',src=new Map();
+  qStart(()=>{if(cfg.auto&&SR)listen()});
+  try{
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`,{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key},body:JSON.stringify(body)});
+    if(!r.ok){let m='Hata '+r.status;try{m=(await r.json()).error?.message||m}catch(e){}throw new Error(m)}
+    const rd=r.body.getReader(),dec=new TextDecoder();let rest='';
+    while(true){
+      const {value,done}=await rd.read();if(done)break;
+      rest+=dec.decode(value,{stream:true});
+      const lines=rest.split('\n');rest=lines.pop();
+      for(const ln of lines){
+        if(!ln.startsWith('data:'))continue;
+        let j;try{j=JSON.parse(ln.slice(5))}catch(e){continue}
+        const c=j.candidates?.[0];
+        const t=(c?.content?.parts||[]).map(p=>p.thought?'':(p.text||'')).join('');
+        (c?.groundingMetadata?.groundingChunks||[]).forEach(g=>g.web&&src.set(g.web.uri,g.web.title||g.web.uri));
+        if(!t)continue;
+        full+=t;buf+=t;el.textContent=full;chat.scrollTop=chat.scrollHeight;
+        // tamamlanan cümleleri hemen oku
+        let m;while((m=buf.match(/^[\s\S]*?[.!?…:\n](\s|$)/))){qPush(m[0]);buf=buf.slice(m[0].length)}
+      }
+    }
+    qPush(buf);
+    full=full.trim()||'Bunu cevaplayamadım dostum.';
+    if(!Q.items.length&&!Q.busy&&full.startsWith('Bunu'))qPush(full);
+    hist.push({role:'model',text:full,src:[...src].slice(0,5)});render();saveHist();
+    qClose();
+  }catch(e){
+    qStop();el.remove();hist.pop();render();saveHist();
+    setState('','Hata: '+e.message);
+  }
+}
+
+/* ---- Mikrofon ---- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,listening=false;
+function listen(){
+  if(!SR){setState('','Bu tarayıcı sesli girişi desteklemiyor, Chrome kullan veya yaz.');return}
+  qStop();
+  rec=new SR();rec.lang='tr-TR';rec.interimResults=true;rec.continuous=false;
+  let final='';
+  rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)final=t}$('txt').value=t};
+  rec.onend=()=>{listening=false;$('mic').classList.remove('on');const t=final||$('txt').value;$('txt').value='';if(t.trim())ask(t);else setState('','Mikrofona dokun ve konuş')};
+  rec.onerror=e=>{if(e.error==='not-allowed')setState('','Mikrofon izni verilmedi');};
+  rec.start();listening=true;$('mic').classList.add('on');setState('listen','Dinliyorum…');
+}
+function stopListen(){if(rec&&listening)rec.stop()}
+$('mic').onclick=()=>listening?stopListen():listen();
+$('txt').onkeydown=e=>{if(e.key==='Enter'){const t=e.target.value;e.target.value='';ask(t)}};
+$('clr').onclick=()=>{hist=[];saveHist();render();qStop();setState('','Sohbet temizlendi')};
+
+/* ---- Ayarlar ---- */
+function openSet(){
+  $('fast').checked=cfg.fast;$('key').value=cfg.key;$('model').value=cfg.model;$('rate').value=cfg.rate;$('pitch').value=cfg.pitch;$('sys').value=cfg.sys;$('auto').checked=cfg.auto;
+  $('set').classList.add('open');
+}
+function readSet(){
+  cfg.key=$('key').value.trim();cfg.model=$('model').value.trim()||'gemini-2.5-flash';
+  const v=voices[+$('voice').value];if(v)cfg.voice=v.name;
+  cfg.rate=+$('rate').value;cfg.pitch=+$('pitch').value;cfg.sys=$('sys').value.trim()||DEF_SYS;cfg.auto=$('auto').checked;cfg.fast=$('fast').checked;
+}
+const webUI=()=>{$('webb').classList.toggle('on',cfg.web);$('webb').textContent=cfg.web?'🌐 Web açık':'🌐 Web kapalı'};
+$('webb').onclick=()=>{cfg.web=!cfg.web;st('ga_web',cfg.web?'1':'0');webUI();setState('',cfg.web?'Web araştırması açık':'Web araştırması kapalı')};
+webUI();
+$('gear').onclick=openSet;
+$('test').onclick=()=>{readSet();speak('Merhaba dostum, ben Ayşe. Sesim nasıl, beğendin mi?')};
+$('save').onclick=()=>{readSet();st('ga_key',cfg.key);st('ga_model',cfg.model);st('ga_voice',cfg.voice);st('ga_rate',cfg.rate);st('ga_pitch',cfg.pitch);st('ga_sys',cfg.sys);st('ga_auto',cfg.auto?'1':'0');st('ga_fast',cfg.fast?'1':'0');$('set').classList.remove('open');setState('','Kaydedildi')};
+$('set').onclick=e=>{if(e.target.id==='set')$('set').classList.remove('open')};
+
+render();
+if(!cfg.key)openSet();
+}
+</script>
+</body>
+</html>
