@@ -129,11 +129,16 @@ async function ask(text){
   text=text.trim();if(!text)return;
   if(!cfg.key){openSet();setState('','Önce API anahtarını gir');return}
   hist.push({role:'user',text});render();saveHist();
-  setState('think',cfg.web?'Düşünüyor, gerekirse web\'de arıyor…':'Düşünüyor…');
+  // Güncel bilgi sorusu mu? Öyleyse Web kapalı olsa bile bu soru için arama aç
+  const GUNCEL=/hava|derece|sıcaklık|yağmur|yağış|kar yağ|rüzgar|nem|haber|gündem|fiyat|kaç para|kur|dolar|euro|altın|borsa|bitcoin|btc|maç|skor|puan durumu|bugün|yarın|şu an|şimdi|son dakika|güncel|saat kaç|nöbetçi|trafik/i;
+  const useWeb=cfg.web||GUNCEL.test(text);
+  const now=new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
+  setState('think',useWeb?'Web\'de arıyor…':'Düşünüyor…');
   const NOWEB=" Şu an internete erişimin yok. Hava durumu, haber, fiyat, kur, skor gibi güncel bilgiler sorulursa ASLA uydurma; bunu bilemeyeceğini dürüstçe söyle ve üstteki Web düğmesini açmasını öner.";
-  const body={systemInstruction:{parts:[{text:cfg.sys+(cfg.web?" Güncel bilgi, haber, fiyat, hava durumu, skor gibi sorularda veya kullanıcı araştırma isterse Google araması yap ve bulduğunu kısaca özetle. Arama sonucunda bulamadığın bilgiyi uydurma.":NOWEB)}]},
+  const WEB=" Güncel bilgi, haber, fiyat, hava durumu, skor gibi sorularda MUTLAKA Google araması yap ve bulduğun somut bilgiyi (örneğin sıcaklık derecesi, yağış durumu) kısaca söyle. Önceki cevaplarına güvenme, her seferinde yeniden ara. Arama sonucunda bulamadığın bilgiyi uydurma; bulamazsan bulamadığını söyle.";
+  const body={systemInstruction:{parts:[{text:cfg.sys+" Bugünün tarihi ve saati: "+now+"."+(useWeb?WEB:NOWEB)}]},
     contents:hist.slice(-20).map(m=>({role:m.role,parts:[{text:m.text}]})),generationConfig:{}};
-  if(cfg.web)body.tools=[{google_search:{}}];
+  if(useWeb)body.tools=[{google_search:{}}];
   if(cfg.fast&&/flash/i.test(cfg.model)&&/2\.5/.test(cfg.model))body.generationConfig.thinkingConfig={thinkingBudget:0};
   // geçici cevap balonu
   const el=document.createElement('div');el.className='m a';el.textContent='…';chat.appendChild(el);chat.scrollTop=chat.scrollHeight;
