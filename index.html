@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ayşe Asistan</title>
+<link rel="preconnect" href="https://generativelanguage.googleapis.com">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0f1020">
 <link rel="icon" href="icon-192.png">
@@ -161,42 +162,74 @@ async function havaVerisi(t){
   }catch(e){return ''}
 }
 
+/* ---- Döviz ve kripto (ücretsiz, anahtarsız) ---- */
+const KUR_RE=/dolar|euro|avro|sterlin|döviz|kur\b|kuru/i;
+const KRIPTO_RE=/bitcoin|btc|ethereum|eth\b|solana|\bsol\b|xrp|ripple|chainlink|link\b|avax|avalanche|\bsui\b|aave|kripto|coin/i;
+async function kurVerisi(){
+  try{const j=await (await fetchT('https://open.er-api.com/v6/latest/USD')).json();const r=j.rates;if(!r?.TRY)return '';
+    const f=x=>x.toLocaleString('tr-TR',{maximumFractionDigits:2});
+    return `1 Dolar = ${f(r.TRY)} TL, 1 Euro = ${f(r.TRY/r.EUR)} TL, 1 Sterlin = ${f(r.TRY/r.GBP)} TL (kaynak: ExchangeRate-API, günlük güncellenir).`}catch(e){return ''}
+}
+async function kriptoVerisi(){
+  try{const ids='bitcoin,ethereum,solana,ripple,chainlink,avalanche-2,sui,aave';
+    const j=await (await fetchT('https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd,try&include_24hr_change=true&ids='+ids)).json();
+    const ad={bitcoin:'Bitcoin',ethereum:'Ethereum',solana:'Solana',ripple:'XRP',chainlink:'Chainlink','avalanche-2':'Avalanche',sui:'SUI',aave:'AAVE'};
+    return Object.keys(ad).filter(k=>j[k]).map(k=>`${ad[k]} ${j[k].usd.toLocaleString('en-US')} dolar (${Math.round(j[k].try).toLocaleString('tr-TR')} TL, 24 saatte %${(j[k].usd_24h_change||0).toFixed(1)})`).join('; ')+' (kaynak: CoinGecko, anlık).'}catch(e){return ''}
+}
+/* Kota dolunca sırayla denenecek yedek modeller (her birinin ayrı ücretsiz kotası var) */
+const YEDEK=['gemini-flash-lite-latest','gemini-flash-latest','gemini-2.5-flash-lite'];
+const noThink=new Set();
+
 async function ask(text){
   text=text.trim();if(!text)return;
   if(!cfg.key){openSet();setState('','Önce API anahtarını gir');return}
   hist.push({role:'user',text});render();saveHist();
   // Güncel bilgi sorusu mu? Öyleyse Web kapalı olsa bile bu soru için arama aç
   const GUNCEL=/hava|derece|sıcaklık|yağmur|yağış|kar yağ|rüzgar|nem|haber|gündem|fiyat|kaç para|kur|dolar|euro|altın|borsa|bitcoin|btc|maç|skor|puan durumu|bugün|yarın|şu an|şimdi|son dakika|güncel|saat kaç|nöbetçi|trafik/i;
-  const useWeb=cfg.web||GUNCEL.test(text);
   const now=new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
-  setState('think',useWeb?'Web\'de arıyor…':'Düşünüyor…');
-  // Hava durumu: Google kotasından bağımsız, ücretsiz Open-Meteo'dan gerçek veri
-  let HAVA='';
-  if(HAVA_RE.test(text)){setState('think','Hava durumuna bakıyor…');HAVA=await havaVerisi(text)}
-  const NOWEB=" Şu an internete erişimin yok. Hava durumu, haber, fiyat, kur, skor gibi güncel bilgiler sorulursa ASLA uydurma; bunu bilemeyeceğini dürüstçe söyle ve üstteki Web düğmesini açmasını öner.";
-  const WEB=" Güncel bilgi, haber, fiyat, hava durumu, skor gibi sorularda MUTLAKA Google araması yap ve bulduğun somut bilgiyi (örneğin sıcaklık derecesi, yağış durumu) kısaca söyle. Önceki cevaplarına güvenme, her seferinde yeniden ara. Arama sonucunda bulamadığın bilgiyi uydurma; bulamazsan bulamadığını söyle.";
-  const ESKI=" Sohbet geçmişinde 'internete erişimim yok' ya da 'Web düğmesini aç' dediğin eski cevaplar olabilir; onları tamamen görmezden gel, şu anki durum aşağıda yazıyor.";
-  const HAVA_TXT=HAVA?" GERÇEK GÜNCEL HAVA VERİSİ (Open-Meteo, az önce alındı): "+HAVA+" Hava sorusunu SADECE bu veriyle, derece ve durumu söyleyerek cevapla; internet yok deme.":"";
-  // Soru sadece hava ise ve veri geldiyse Google aramasına gerek yok (kota harcamasın)
-  const searchNeeded=useWeb&&!(HAVA&&!/haber|fiyat|kur|dolar|euro|altın|borsa|maç|skor/i.test(text));
-  const base=()=>cfg.sys+" Bugünün tarihi ve saati: "+now+"."+ESKI+HAVA_TXT;
-  const body={systemInstruction:{parts:[{text:base()+(searchNeeded?" Şu an Google arama aracın AÇIK ve kullanabilirsin."+WEB:(HAVA?"":NOWEB))}]},
-    contents:hist.slice(-20).map(m=>({role:m.role,parts:[{text:m.text}]})),generationConfig:{}};
+  // 1) Ücretsiz, kotasız kaynaklardan gerçek veri (Google aramasına gerek bırakmaz)
+  setState('think','Düşünüyor…');
+  const veri=(await Promise.all([
+    HAVA_RE.test(text)?havaVerisi(text).then(v=>v&&'HAVA: '+v):'',
+    KUR_RE.test(text)?kurVerisi().then(v=>v&&'DÖVİZ KURU: '+v):'',
+    KRIPTO_RE.test(text)?kriptoVerisi().then(v=>v&&'KRİPTO: '+v):''
+  ])).filter(Boolean).join(' ');
+  // 2) Google araması sadece gerçekten gerektiğinde (hız + kota tasarrufu)
+  const ARASTIR=/araştır|internette|webde|web'de|google'da|ara bak|haber|gündem|son dakika|fiyat|kaç para|kaç lira|altın|borsa|maç|skor|puan durumu|nöbetçi|trafik|kimdir|kim kazandı|vizyon|film|dizi/i;
+  const searchNeeded=(cfg.web||GUNCEL.test(text))&&ARASTIR.test(text)||(cfg.web&&GUNCEL.test(text)&&!veri);
+  const NOWEB=" Güncel bilgi (hava, haber, fiyat, kur, skor) için elinde veri yoksa ASLA uydurma; bilemediğini kısaca söyle.";
+  const WEB=" Google arama aracın AÇIK. Güncel bilgilerde arama yap ve bulduğun somut bilgiyi kısaca söyle. Bulamadığını uydurma.";
+  const ESKI=" Sohbet geçmişindeki 'internetim yok', 'Web'i aç' gibi eski cevaplarını görmezden gel.";
+  const VERI_TXT=veri?" GERÇEK GÜNCEL VERİ (az önce alındı, buna güven ve rakamları söyle): "+veri:"";
+  const base=()=>cfg.sys+" Cevapların kısa olsun, en fazla 3-4 cümle. Bugünün tarihi ve saati: "+now+"."+ESKI+VERI_TXT;
+  const body={systemInstruction:{parts:[{text:base()+(searchNeeded?WEB:NOWEB)}]},
+    contents:hist.slice(-12).map(m=>({role:m.role,parts:[{text:m.text}]})),generationConfig:{maxOutputTokens:600}};
   if(searchNeeded)body.tools=[{google_search:{}}];
-  if(cfg.fast&&/flash/i.test(cfg.model)&&/2\.5/.test(cfg.model))body.generationConfig.thinkingConfig={thinkingBudget:0};
+  // Hızlı mod: düşünmeyi kapat
+  const setThink=m=>{delete body.generationConfig.thinkingConfig;if(!cfg.fast)return;
+    if(/2\.5/.test(m))body.generationConfig.thinkingConfig={thinkingBudget:0};
+    else if(/gemini-3|latest/.test(m)&&!noThink.has(m))body.generationConfig.thinkingConfig={thinkingLevel:'minimal'}};
+  setState('think',searchNeeded?'Web\'de arıyor…':'Düşünüyor…');
   // geçici cevap balonu
   const el=document.createElement('div');el.className='m a';el.textContent='…';chat.appendChild(el);chat.scrollTop=chat.scrollHeight;
   let full='',buf='',src=new Map();
   qStart(()=>{if(cfg.auto&&SR)listen()});
   try{
-    const send=()=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`,{
-      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key},body:JSON.stringify(body)});
-    let r=await send();
-    if(r.status===429&&body.tools){ // arama kotası dolu: aramasız dene
-      delete body.tools;body.systemInstruction.parts[0].text=base()+" Web açık ama Google'ın ücretsiz web arama kotası şu an dolu, bu yüzden arama yapamıyorsun. Güncel bilgi uydurma. Kullanıcıya Web düğmesini açmasını SÖYLEME, çünkü zaten açık; sadece arama kotasının dolduğunu ve biraz sonra tekrar denemesini tek cümleyle söyle, sonra bildiğin genel bilgiyle yardım et.";
-      setState('think','Web araması kotası dolu, aramasız cevaplıyor…');r=await send();
+    // 3) Kota dolarsa: önce aramayı bırak, sonra sıradaki modele geç (her modelin ayrı kotası var)
+    const MODELS=[cfg.model,...YEDEK].filter((m,i,a)=>m&&a.indexOf(m)===i);
+    let mi=0,r,lastErr='';
+    for(let k=0;k<10;k++){
+      const model=MODELS[mi];setThink(model);
+      r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,{
+        method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key},body:JSON.stringify(body)});
+      if(r.ok)break;
+      try{lastErr=(await r.json()).error?.message||''}catch(e){lastErr=''}
+      if(r.status===400&&body.generationConfig.thinkingConfig){noThink.add(model);continue}
+      if(r.status===429&&body.tools){delete body.tools;body.systemInstruction.parts[0].text=base()+" Web arama kotası şu an dolu; güncel bilgi uydurma, elindeki veriyle veya genel bilgiyle yardım et, Web düğmesinden bahsetme.";setState('think','Arama kotası dolu, yedek yoldan cevaplıyor…');continue}
+      if([429,404,500,503].includes(r.status)&&mi<MODELS.length-1){mi++;setState('think','Yedek modele geçiyor…');continue}
+      break;
     }
-    if(!r.ok){let m='Hata '+r.status;try{m=(await r.json()).error?.message||m}catch(e){}if(r.status===429)m='Google ücretsiz kotası şu an dolu. Biraz bekleyip tekrar dene (günlük hak sabah 11:00 civarı yenilenir).';else if(/no longer available|not found/i.test(m))m='Bu model kapatılmış. Ayarlar > Model kutusuna Google\'ın önerdiği yeni model adını yaz. ('+m+')';throw new Error(m)}
+    if(!r.ok){let m=lastErr||('Hata '+r.status);if(r.status===429)m='Tüm ücretsiz modellerin kotası şu an dolu. 1-2 dakika bekleyip tekrar dene. (Google: '+lastErr.slice(0,120)+')';else if(/no longer available|not found/i.test(m))m='Bu model kapatılmış. Ayarlar > Model kutusuna Google\'ın önerdiği yeni model adını yaz. ('+m+')';throw new Error(m)}
     const rd=r.body.getReader(),dec=new TextDecoder();let rest='';
     while(true){
       const {value,done}=await rd.read();if(done)break;
