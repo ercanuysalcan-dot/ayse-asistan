@@ -176,6 +176,30 @@ async function kriptoVerisi(){
     const ad={bitcoin:'Bitcoin',ethereum:'Ethereum',solana:'Solana',ripple:'XRP',chainlink:'Chainlink','avalanche-2':'Avalanche',sui:'SUI',aave:'AAVE'};
     return Object.keys(ad).filter(k=>j[k]).map(k=>`${ad[k]} ${j[k].usd.toLocaleString('en-US')} dolar (${Math.round(j[k].try).toLocaleString('tr-TR')} TL, 24 saatte %${(j[k].usd_24h_change||0).toFixed(1)})`).join('; ')+' (kaynak: CoinGecko, anlık).'}catch(e){return ''}
 }
+/* ---- Haberler: Google Haberler RSS (ücretsiz, kotasız) ---- */
+const HABER_RE=/neden|niye|niçin|haber|gündem|son dakika|ne oldu|ne olmuş|olay|açıkla|düştü|yükseldi|çıktı|arttı|azaldı|zam|fiyat|kaç para|kaç lira|maç|skor|kim kazandı|seçim|deprem/i;
+const PROXY=[u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u),u=>'https://corsproxy.io/?url='+encodeURIComponent(u)];
+function haberSorgu(t){
+  return t.replace(/dostum|canım|ayşe|acaba|bana|söyle|söyler misin|anlatır mısın|lütfen|bugün|şu an|neden|niye|niçin|ne oldu|nedir|ne kadar|kaç/gi,' ').replace(/[?!.,]/g,' ').replace(/\s+/g,' ').trim()||t;
+}
+async function haberVerisi(t){
+  const q=haberSorgu(t);
+  const rss='https://news.google.com/rss/search?hl=tr&gl=TR&ceid=TR:tr&q='+encodeURIComponent(q+' when:3d');
+  for(const px of PROXY){
+    try{
+      const x=await (await fetchT(px(rss),7000)).text();
+      const d=new DOMParser().parseFromString(x,'text/xml');
+      const it=[...d.querySelectorAll('item')].slice(0,8).map(i=>{
+        const ti=i.querySelector('title')?.textContent||'',ds=(i.querySelector('description')?.textContent||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+        const tar=i.querySelector('pubDate')?.textContent;const z=tar?new Date(tar).toLocaleString('tr-TR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+        return {t:`[${z}] ${ti}${ds&&!ti.includes(ds.slice(0,30))?' - '+ds.slice(0,160):''}`,u:i.querySelector('link')?.textContent||'',s:ti};
+      });
+      if(it.length)return it;
+    }catch(e){}
+  }
+  return [];
+}
+
 /* Kota dolunca sırayla denenecek yedek modeller (her birinin ayrı ücretsiz kotası var) */
 const YEDEK=['gemini-flash-lite-latest','gemini-flash-latest','gemini-2.5-flash-lite'];
 const noThink=new Set();
@@ -187,20 +211,22 @@ async function ask(text){
   // Güncel bilgi sorusu mu? Öyleyse Web kapalı olsa bile bu soru için arama aç
   const GUNCEL=/hava|derece|sıcaklık|yağmur|yağış|kar yağ|rüzgar|nem|haber|gündem|fiyat|kaç para|kur|dolar|euro|altın|borsa|bitcoin|btc|maç|skor|puan durumu|bugün|yarın|şu an|şimdi|son dakika|güncel|saat kaç|nöbetçi|trafik/i;
   const now=new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
+  let haberler=[];
   // 1) Ücretsiz, kotasız kaynaklardan gerçek veri (Google aramasına gerek bırakmaz)
   setState('think','Düşünüyor…');
   const veri=(await Promise.all([
     HAVA_RE.test(text)?havaVerisi(text).then(v=>v&&'HAVA: '+v):'',
     KUR_RE.test(text)?kurVerisi().then(v=>v&&'DÖVİZ KURU: '+v):'',
-    KRIPTO_RE.test(text)?kriptoVerisi().then(v=>v&&'KRİPTO: '+v):''
+    KRIPTO_RE.test(text)?kriptoVerisi().then(v=>v&&'KRİPTO: '+v):'',
+    HABER_RE.test(text)?haberVerisi(text).then(h=>{haberler=h;return h.length?'SON HABER BAŞLIKLARI (Google Haberler): '+h.map(x=>x.t).join(' | '):''}):''
   ])).filter(Boolean).join(' ');
   // 2) Google araması sadece gerçekten gerektiğinde (hız + kota tasarrufu)
   const ARASTIR=/araştır|internette|webde|web'de|google'da|ara bak|haber|gündem|son dakika|fiyat|kaç para|kaç lira|altın|borsa|maç|skor|puan durumu|nöbetçi|trafik|kimdir|kim kazandı|vizyon|film|dizi/i;
-  const searchNeeded=(cfg.web||GUNCEL.test(text))&&ARASTIR.test(text)||(cfg.web&&GUNCEL.test(text)&&!veri);
+  const searchNeeded=!haberler.length&&((cfg.web||GUNCEL.test(text))&&ARASTIR.test(text)||(cfg.web&&GUNCEL.test(text)&&!veri));
   const NOWEB=" Güncel bilgi (hava, haber, fiyat, kur, skor) için elinde veri yoksa ASLA uydurma; bilemediğini kısaca söyle.";
   const WEB=" Google arama aracın AÇIK. Güncel bilgilerde arama yap ve bulduğun somut bilgiyi kısaca söyle. Bulamadığını uydurma.";
   const ESKI=" Sohbet geçmişindeki 'internetim yok', 'Web'i aç' gibi eski cevaplarını görmezden gel.";
-  const VERI_TXT=veri?" GERÇEK GÜNCEL VERİ (az önce alındı, buna güven ve rakamları söyle): "+veri:"";
+  const VERI_TXT=veri?" GERÇEK GÜNCEL VERİ (az önce alındı, buna güven, rakamları söyle; neden sorularında haber başlıklarından sebebi çıkarıp kısaca anlat, kota veya arama yapamadığından bahsetme): "+veri:"";
   const base=()=>cfg.sys+" Cevapların kısa olsun, en fazla 3-4 cümle. Bugünün tarihi ve saati: "+now+"."+ESKI+VERI_TXT;
   const body={systemInstruction:{parts:[{text:base()+(searchNeeded?WEB:NOWEB)}]},
     contents:hist.slice(-12).map(m=>({role:m.role,parts:[{text:m.text}]})),generationConfig:{maxOutputTokens:600}};
@@ -225,7 +251,8 @@ async function ask(text){
       if(r.ok)break;
       try{lastErr=(await r.json()).error?.message||''}catch(e){lastErr=''}
       if(r.status===400&&body.generationConfig.thinkingConfig){noThink.add(model);continue}
-      if(r.status===429&&body.tools){delete body.tools;body.systemInstruction.parts[0].text=base()+" Web arama kotası şu an dolu; güncel bilgi uydurma, elindeki veriyle veya genel bilgiyle yardım et, Web düğmesinden bahsetme.";setState('think','Arama kotası dolu, yedek yoldan cevaplıyor…');continue}
+      if(r.status===429&&body.tools&&mi<MODELS.length-1){mi++;setState('think','Başka modelle arıyor…');continue}
+      if(r.status===429&&body.tools){mi=0;delete body.tools;body.systemInstruction.parts[0].text=base()+" Web arama kotası şu an dolu; güncel bilgi uydurma, elindeki veriyle veya genel bilgiyle yardım et, Web düğmesinden bahsetme.";setState('think','Arama kotası dolu, yedek yoldan cevaplıyor…');continue}
       if([429,404,500,503].includes(r.status)&&mi<MODELS.length-1){mi++;setState('think','Yedek modele geçiyor…');continue}
       break;
     }
@@ -250,7 +277,7 @@ async function ask(text){
     qPush(buf);
     full=full.trim()||'Bunu cevaplayamadım dostum.';
     if(!Q.items.length&&!Q.busy&&full.startsWith('Bunu'))qPush(full);
-    hist.push({role:'model',text:full,src:[...src].slice(0,5)});render();saveHist();
+    haberler.slice(0,3).forEach(h=>h.u&&!src.has(h.u)&&src.set(h.u,h.s.slice(0,50)));hist.push({role:'model',text:full,src:[...src].slice(0,5)});render();saveHist();
     qClose();
   }catch(e){
     qStop();el.remove();hist.pop();render();saveHist();
