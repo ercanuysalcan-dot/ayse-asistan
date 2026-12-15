@@ -125,6 +125,42 @@ function render(){
 chat.onclick=e=>{const b=e.target.closest('button[data-i]');if(b)speak(hist[+b.dataset.i].text)};
 function saveHist(){st('ga_hist',JSON.stringify(hist.slice(-40)))}
 
+/* ---- Hava durumu (Open-Meteo, ücretsiz, anahtarsız) ---- */
+const HAVA_RE=/hava|derece|sıcaklık|yağmur|yağış|kar yağ|rüzgar|soğuk mu|sıcak mı|şemsiye/i;
+const WMO={0:'açık',1:'çoğunlukla açık',2:'parçalı bulutlu',3:'kapalı',45:'sisli',48:'kırağılı sis',51:'hafif çisenti',53:'çisenti',55:'yoğun çisenti',56:'donan çisenti',57:'donan çisenti',61:'hafif yağmurlu',63:'yağmurlu',65:'kuvvetli yağmurlu',66:'donan yağmur',67:'donan yağmur',71:'hafif kar yağışlı',73:'kar yağışlı',75:'yoğun kar yağışlı',77:'kar taneli',80:'hafif sağanak',81:'sağanak yağışlı',82:'kuvvetli sağanak',85:'kar sağanağı',86:'yoğun kar sağanağı',95:'gök gürültülü fırtına',96:'dolulu fırtına',99:'dolulu fırtına'};
+const fetchT=(u,ms=6000)=>{const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(u,{signal:c.signal}).finally(()=>clearTimeout(t))};
+const DUR=new Set('Bugün Yarın Hava Havalar Nasıl Ne Kaç Derece Şu Şimdi Ayşe Peki Merhaba Acaba Bu Hafta Sabah Akşam Öğlen Gece'.split(' '));
+function sehirAdaylari(t){
+  const out=[];
+  for(let w of t.split(/[\s,.!?]+/)){
+    w=w.split(/['’]/)[0];
+    if(!w||DUR.has(w.charAt(0).toLocaleUpperCase('tr')+w.slice(1).toLocaleLowerCase('tr')))continue;
+    const buyuk=w[0]===w[0].toLocaleUpperCase('tr')&&/\p{L}/u.test(w[0]);
+    const kok=w.replace(/(deki|daki|teki|taki|de|da|te|ta|dan|den|tan|ten|ya|ye|a|e)$/i,'');
+    if(buyuk){out.push(w);if(kok.length>2&&kok!==w)out.push(kok)}
+    else if(/(de|da|te|ta|deki|daki)$/i.test(w)&&kok.length>2&&!/^(bugün|yarın|şu|nasıl|hafta|sabah|akşam|gece|burada|orada|nerede)/i.test(w))out.push(kok);
+  }
+  return [...new Set(out)];
+}
+async function konum(t){
+  for(const ad of sehirAdaylari(t)){
+    try{const j=await (await fetchT('https://geocoding-api.open-meteo.com/v1/search?count=1&language=tr&name='+encodeURIComponent(ad))).json();
+      const r=j.results?.[0];if(r)return{lat:r.latitude,lon:r.longitude,ad:r.name+(r.admin1&&r.admin1!==r.name?', '+r.admin1:'')+(r.country?', '+r.country:'')}}catch(e){}
+  }
+  // şehir söylenmediyse telefonun konumu
+  return new Promise(res=>{if(!navigator.geolocation)return res(null);
+    navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lon:p.coords.longitude,ad:'kullanıcının bulunduğu konum'}),()=>res(null),{timeout:7000,maximumAge:600000})});
+}
+async function havaVerisi(t){
+  try{
+    const k=await konum(t);if(!k)return '';
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${k.lat}&longitude=${k.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,precipitation&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto`;
+    const j=await (await fetchT(u)).json();const c=j.current,d=j.daily;if(!c)return '';
+    const gun=i=>`${['Bugün','Yarın','Öbür gün'][i]}: ${WMO[d.weather_code[i]]||'bilinmiyor'}, en yüksek ${Math.round(d.temperature_2m_max[i])}°C, en düşük ${Math.round(d.temperature_2m_min[i])}°C, yağış ihtimali %${d.precipitation_probability_max[i]??0}.`;
+    return `Yer: ${k.ad}. Şu an: ${Math.round(c.temperature_2m)}°C (hissedilen ${Math.round(c.apparent_temperature)}°C), ${WMO[c.weather_code]||'bilinmiyor'}, nem %${c.relative_humidity_2m}, rüzgar ${Math.round(c.wind_speed_10m)} km/sa. ${[0,1,2].map(gun).join(' ')}`;
+  }catch(e){return ''}
+}
+
 async function ask(text){
   text=text.trim();if(!text)return;
   if(!cfg.key){openSet();setState('','Önce API anahtarını gir');return}
@@ -134,11 +170,19 @@ async function ask(text){
   const useWeb=cfg.web||GUNCEL.test(text);
   const now=new Date().toLocaleString('tr-TR',{dateStyle:'full',timeStyle:'short'});
   setState('think',useWeb?'Web\'de arıyor…':'Düşünüyor…');
+  // Hava durumu: Google kotasından bağımsız, ücretsiz Open-Meteo'dan gerçek veri
+  let HAVA='';
+  if(HAVA_RE.test(text)){setState('think','Hava durumuna bakıyor…');HAVA=await havaVerisi(text)}
   const NOWEB=" Şu an internete erişimin yok. Hava durumu, haber, fiyat, kur, skor gibi güncel bilgiler sorulursa ASLA uydurma; bunu bilemeyeceğini dürüstçe söyle ve üstteki Web düğmesini açmasını öner.";
   const WEB=" Güncel bilgi, haber, fiyat, hava durumu, skor gibi sorularda MUTLAKA Google araması yap ve bulduğun somut bilgiyi (örneğin sıcaklık derecesi, yağış durumu) kısaca söyle. Önceki cevaplarına güvenme, her seferinde yeniden ara. Arama sonucunda bulamadığın bilgiyi uydurma; bulamazsan bulamadığını söyle.";
-  const body={systemInstruction:{parts:[{text:cfg.sys+" Bugünün tarihi ve saati: "+now+"."+(useWeb?WEB:NOWEB)}]},
+  const ESKI=" Sohbet geçmişinde 'internete erişimim yok' ya da 'Web düğmesini aç' dediğin eski cevaplar olabilir; onları tamamen görmezden gel, şu anki durum aşağıda yazıyor.";
+  const HAVA_TXT=HAVA?" GERÇEK GÜNCEL HAVA VERİSİ (Open-Meteo, az önce alındı): "+HAVA+" Hava sorusunu SADECE bu veriyle, derece ve durumu söyleyerek cevapla; internet yok deme.":"";
+  // Soru sadece hava ise ve veri geldiyse Google aramasına gerek yok (kota harcamasın)
+  const searchNeeded=useWeb&&!(HAVA&&!/haber|fiyat|kur|dolar|euro|altın|borsa|maç|skor/i.test(text));
+  const base=()=>cfg.sys+" Bugünün tarihi ve saati: "+now+"."+ESKI+HAVA_TXT;
+  const body={systemInstruction:{parts:[{text:base()+(searchNeeded?" Şu an Google arama aracın AÇIK ve kullanabilirsin."+WEB:(HAVA?"":NOWEB))}]},
     contents:hist.slice(-20).map(m=>({role:m.role,parts:[{text:m.text}]})),generationConfig:{}};
-  if(useWeb)body.tools=[{google_search:{}}];
+  if(searchNeeded)body.tools=[{google_search:{}}];
   if(cfg.fast&&/flash/i.test(cfg.model)&&/2\.5/.test(cfg.model))body.generationConfig.thinkingConfig={thinkingBudget:0};
   // geçici cevap balonu
   const el=document.createElement('div');el.className='m a';el.textContent='…';chat.appendChild(el);chat.scrollTop=chat.scrollHeight;
@@ -149,7 +193,7 @@ async function ask(text){
       method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':cfg.key},body:JSON.stringify(body)});
     let r=await send();
     if(r.status===429&&body.tools){ // arama kotası dolu: aramasız dene
-      delete body.tools;body.systemInstruction.parts[0].text=cfg.sys+NOWEB+" Cevabına web araması kotasının şu an dolu olduğunu tek cümleyle belirterek başla.";
+      delete body.tools;body.systemInstruction.parts[0].text=base()+" Web açık ama Google'ın ücretsiz web arama kotası şu an dolu, bu yüzden arama yapamıyorsun. Güncel bilgi uydurma. Kullanıcıya Web düğmesini açmasını SÖYLEME, çünkü zaten açık; sadece arama kotasının dolduğunu ve biraz sonra tekrar denemesini tek cümleyle söyle, sonra bildiğin genel bilgiyle yardım et.";
       setState('think','Web araması kotası dolu, aramasız cevaplıyor…');r=await send();
     }
     if(!r.ok){let m='Hata '+r.status;try{m=(await r.json()).error?.message||m}catch(e){}if(r.status===429)m='Google ücretsiz kotası şu an dolu. Biraz bekleyip tekrar dene (günlük hak sabah 11:00 civarı yenilenir).';else if(/no longer available|not found/i.test(m))m='Bu model kapatılmış. Ayarlar > Model kutusuna Google\'ın önerdiği yeni model adını yaz. ('+m+')';throw new Error(m)}
